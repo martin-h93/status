@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0b0f">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://weekly.nartim.de https://weekly-api.nartim.de; base-uri 'none'; form-action 'none'">
+<title>Status</title>
+<style>
+:root{--bg:#0b0b0f;--card:#14141b;--line:#23232e;--txt:#f2f2f6;--mute:#8b8b9a;--ok:#3ecf8e;--bad:#ff5d6c;--wait:#8b8b9a}
+@media(prefers-color-scheme:light){:root{--bg:#f5f5f8;--card:#fff;--line:#e2e2ea;--txt:#15151c;--mute:#6b6b7a;--ok:#14a76c;--bad:#e5384b;--wait:#6b6b7a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh;display:flex;justify-content:center;padding:32px 16px}
+main{width:100%;max-width:560px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 24px}
+.banner{border:1px solid var(--line);background:var(--card);border-radius:16px;padding:18px 20px;display:flex;align-items:center;gap:14px;margin-bottom:16px;font-weight:600}
+.banner .dot{width:14px;height:14px}
+.list{display:grid;gap:10px}
+.row{border:1px solid var(--line);background:var(--card);border-radius:14px;padding:14px 18px;display:flex;align-items:center;gap:14px}
+.row .name{flex:1;min-width:0}
+.row .name b{display:block;font-weight:600}
+.row .name span{color:var(--mute);font-size:13px}
+.row .state{font-size:14px;text-align:right}
+.row .ms{display:block;color:var(--mute);font-size:12px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--wait);flex:none}
+.ok .dot{background:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 22%,transparent)}
+.bad .dot{background:var(--bad);box-shadow:0 0 0 4px color-mix(in srgb,var(--bad) 22%,transparent)}
+.wait .dot{animation:p 1s ease-in-out infinite alternate}
+@keyframes p{from{opacity:.3}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.wait .dot{animation:none}}
+.foot{margin-top:20px;display:flex;justify-content:space-between;align-items:center;color:var(--mute);font-size:13px;gap:12px}
+button{font:inherit;font-size:14px;color:var(--txt);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible{outline:2px solid var(--ok);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>Status</h1>
+<p class="sub">Erreichbarkeit von weekly, live geprüft</p>
+<div id="banner" class="banner wait" role="status" aria-live="polite"><span class="dot"></span><span id="bt">Prüfe …</span></div>
+<div class="list" id="list"></div>
+<div class="foot"><span id="when">&nbsp;</span><button id="re" type="button">Neu prüfen</button></div>
+</main>
+<script>
+const CHECKS=[
+{id:"site",name:"weekly",desc:"Die Seite",url:"https://weekly.nartim.de/version.json"},
+{id:"api",name:"weekly-Worker",desc:"Der Server",url:"https://weekly-api.nartim.de/"}
+];
+const TIMEOUT=8000;
+const EVERY=60000;
+const list=document.getElementById("list");
+const banner=document.getElementById("banner");
+const bt=document.getElementById("bt");
+const when=document.getElementById("when");
+const re=document.getElementById("re");
+const rows={};
+for(const c of CHECKS){
+  const el=document.createElement("div");
+  el.className="row wait";
+  el.innerHTML='<span class="dot"></span><div class="name"><b></b><span></span></div><div class="state"><span class="t">Prüfe …</span><span class="ms"></span></div>';
+  el.querySelector("b").textContent=c.name;
+  el.querySelector(".name span").textContent=c.desc;
+  list.appendChild(el);
+  rows[c.id]=el;
+}
+function setRow(id,ok,ms){
+  const el=rows[id];
+  el.className="row "+(ok?"ok":"bad");
+  el.querySelector(".t").textContent=ok?"Erreichbar":"Nicht erreichbar";
+  el.querySelector(".ms").textContent=ok?ms+" ms":"";
+}
+async function probe(c){
+  const ctl=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),TIMEOUT);
+  const t0=performance.now();
+  try{
+    await fetch(c.url+(c.url.includes("?")?"&":"?")+"t="+Date.now(),{mode:"no-cors",cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",signal:ctl.signal});
+    return {ok:true,ms:Math.round(performance.now()-t0)};
+  }catch(e){
+    return {ok:false,ms:0};
+  }finally{
+    clearTimeout(timer);
+  }
+}
+let busy=false;
+async function run(){
+  if(busy)return;
+  busy=true;
+  re.disabled=true;
+  const res=await Promise.all(CHECKS.map(async c=>{const r=await probe(c);setRow(c.id,r.ok,r.ms);return r.ok}));
+  const up=res.filter(Boolean).length;
+  banner.className="banner "+(up===res.length?"ok":"bad");
+  bt.textContent=up===res.length?"Alle Systeme erreichbar":up===0?"Keine Verbindung":"Teilweise gestört";
+  when.textContent="Geprüft um "+new Date().toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
+  re.disabled=false;
+  busy=false;
+}
+re.addEventListener("click",run);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)run()});
+setInterval(()=>{if(!document.hidden)run()},EVERY);
+run();
+</script>
+</body>
+</html>
