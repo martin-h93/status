@@ -48,7 +48,7 @@ button:focus-visible{outline:2px solid var(--ok);outline-offset:2px}
 <script>
 const CHECKS=[
 {id:"site",name:"weekly",desc:"Die Seite",url:"https://weekly.nartim.de/version.json"},
-{id:"api",name:"weekly-Worker",desc:"Der Server",url:"https://weekly-api.nartim.de/"}
+{id:"api",name:"weekly-Worker",desc:"Server und Datenbank",url:"https://weekly-api.nartim.de/health",strict:true}
 ];
 const TIMEOUT=8000;
 const EVERY=60000;
@@ -67,23 +67,33 @@ for(const c of CHECKS){
   list.appendChild(el);
   rows[c.id]=el;
 }
-function setRow(id,ok,ms){
+function setRow(id,r){
   const el=rows[id];
-  el.className="row "+(ok?"ok":"bad");
-  el.querySelector(".t").textContent=ok?"Erreichbar":"Nicht erreichbar";
-  el.querySelector(".ms").textContent=ok?ms+" ms":"";
+  el.className="row "+(r.ok?"ok":"bad");
+  el.querySelector(".t").textContent=r.text;
+  el.querySelector(".ms").textContent=r.ok?r.ms+" ms":"";
 }
-async function probe(c){
+async function hit(url,mode){
   const ctl=new AbortController();
   const timer=setTimeout(()=>ctl.abort(),TIMEOUT);
-  const t0=performance.now();
   try{
-    await fetch(c.url+(c.url.includes("?")?"&":"?")+"t="+Date.now(),{mode:"no-cors",cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",signal:ctl.signal});
-    return {ok:true,ms:Math.round(performance.now()-t0)};
-  }catch(e){
-    return {ok:false,ms:0};
+    return await fetch(url+"?t="+Date.now(),{mode,cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",signal:ctl.signal});
   }finally{
     clearTimeout(timer);
+  }
+}
+async function probe(c){
+  const t0=performance.now();
+  const ms=()=>Math.round(performance.now()-t0);
+  try{
+    const r=await hit(c.url,"cors");
+    return {ok:r.ok,ms:ms(),text:r.ok?"Erreichbar":r.status===503&&c.strict?"Datenbank gestört":"Fehler "+r.status};
+  }catch(e){}
+  try{
+    await hit(c.url,"no-cors");
+    return {ok:!c.strict,ms:ms(),text:c.strict?"Antwortet mit Fehler":"Erreichbar"};
+  }catch(e){
+    return {ok:false,ms:0,text:"Nicht erreichbar",gone:true};
   }
 }
 let busy=false;
@@ -91,10 +101,10 @@ async function run(){
   if(busy)return;
   busy=true;
   re.disabled=true;
-  const res=await Promise.all(CHECKS.map(async c=>{const r=await probe(c);setRow(c.id,r.ok,r.ms);return r.ok}));
-  const up=res.filter(Boolean).length;
+  const res=await Promise.all(CHECKS.map(async c=>{const r=await probe(c);setRow(c.id,r);return r}));
+  const up=res.filter(r=>r.ok).length;
   banner.className="banner "+(up===res.length?"ok":"bad");
-  bt.textContent=up===res.length?"Alle Systeme erreichbar":up===0?"Keine Verbindung":"Teilweise gestört";
+  bt.textContent=up===res.length?"Alle Systeme erreichbar":res.every(r=>r.gone)?"Keine Verbindung":up?"Teilweise gestört":"Gestört";
   when.textContent="Geprüft um "+new Date().toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
   re.disabled=false;
   busy=false;
